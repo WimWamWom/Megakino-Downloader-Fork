@@ -19,7 +19,6 @@ NOT_FOUND = "not_found"
 INVALID = "invalid"
 ERROR = "error"
 DUPLICATE = "duplicate"
-SKIPPED = "skipped"      # ambiguous, no film chosen by the user
 
 
 @dataclass

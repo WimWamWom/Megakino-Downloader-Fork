@@ -72,45 +72,28 @@ class BatchTest(BatchTestBase):
         self.assertIn("same film as line 1", rows[4]["error"])
         self.assertIn("Which film is meant", inputs.prompts[0])          # asked before downloading
 
-    def not_found_lines(self):
-        with open(batch.not_found_path(self.report), encoding="utf-8") as handle:
-            return handle.read().splitlines()
-
-    # scenario 6 (changed: missing films are skipped and listed, the rest is downloaded)
-    def test_missing_result_is_skipped_and_listed(self):
-        code = self.run_batch("Der Grinch (2000)\nGibt es nicht\tx\nDer Grinch (2018)\n", Inputs("", "y"))
-        self.assertEqual(code, 1)                                   # not everything was downloaded
-        jobs, _ = self.calls[0]
-        self.assertEqual([j.key for j in jobs], [1, 3])
-        self.assertEqual(self.not_found_lines(), ["Gibt es nicht\tx"])   # original line, reusable as input
+    # scenario 6
+    def test_missing_result_aborts_before_any_download(self):
+        code = self.run_batch("Der Grinch (2000)\nGibt es nicht\nDer Grinch (2018)\n", Inputs())
+        self.assertEqual(code, 1)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.exists(self.dl_dir))
         rows = self.rows()
-        self.assertEqual((rows[2]["match_status"], rows[2]["download_status"]), ("not_found", "no_unique_match"))
-        self.assertEqual([rows[1]["download_status"], rows[3]["download_status"]], ["success", "success"])
+        self.assertEqual(rows[2]["download_status"], "no_unique_match")
+        self.assertEqual(rows[2]["match_status"], "not_found")
+        self.assertEqual(rows[1]["download_status"], "not_started")
         self.assertTrue(any("line 2" in line for line in self.output))
 
     # scenario 7
-    def test_unsupported_id_is_skipped(self):
-        self.assertEqual(self.run_batch("tt0170016\ntmdb:8871\n", Inputs("", "y")), 1)
-        self.assertEqual([j.key for j in self.calls[0][0]], [1])
-        self.assertEqual(self.rows()[2]["match_status"], "invalid")
-        self.assertEqual(self.not_found_lines(), ["tmdb:8871"])
-
-    def test_ambiguity_skipped_with_enter(self):
-        self.assertEqual(self.run_batch("Der Grinch (2018)\nDer Grinch\n", Inputs("", "", "y")), 1)
-        self.assertEqual([j.key for j in self.calls[0][0]], [1])
-        self.assertEqual(self.rows()[2]["match_status"], "skipped")
-        self.assertEqual(self.not_found_lines(), ["Der Grinch"])
-
-    def test_nothing_found_downloads_nothing(self):
-        self.assertEqual(self.run_batch("Gibt es nicht\nGibt es nicht\nAuch nicht da\n", Inputs()), 1)
+    def test_unsupported_id_aborts(self):
+        self.assertEqual(self.run_batch("tt0170016\ntmdb:8871\n", Inputs()), 1)
         self.assertEqual(self.calls, [])
-        self.assertFalse(os.path.exists(self.dl_dir))
-        self.assertEqual(self.not_found_lines(), ["Gibt es nicht", "Auch nicht da"])   # identical line once
-        self.assertEqual(self.rows()[2]["download_status"], "duplicate")
+        self.assertEqual(self.rows()[2]["match_status"], "invalid")
 
-    def test_not_found_file_name(self):
-        self.assertEqual(batch.not_found_path(os.path.join("x", "filme-report-20261221-140000.csv")),
-                         os.path.join("x", "filme-not-found-20261221-140000.txt"))
+    def test_ambiguity_not_resolved_aborts(self):
+        self.assertEqual(self.run_batch("Der Grinch (2018)\nDer Grinch\n", Inputs("")), 1)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.rows()[2]["download_status"], "no_unique_match")
 
     def test_not_confirmed(self):
         self.assertEqual(self.run_batch("Der Grinch (2018)\n", Inputs("", "n")), 1)
