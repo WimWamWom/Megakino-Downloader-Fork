@@ -9,7 +9,7 @@ from typing import Callable, List, Optional
 from .actions.download import DownloadJob, DownloadResult, download_batch, SUCCESS, ALREADY_EXISTS
 from .extractors.voe import voe_get_direct_link
 from .matching import (Match, identify, mark_duplicates, AMBIGUOUS, CHOSEN, DUPLICATE, ERROR, INVALID,
-                       NOT_FOUND, UNIQUE)
+                       NOT_FOUND, SKIPPED, UNIQUE)
 from .report import Report, PENDING, NO_UNIQUE_MATCH, NO_VOE_SOURCE, NOT_STARTED
 from .report import DUPLICATE as DL_DUPLICATE
 from .site import Film, SiteClient
@@ -46,6 +46,20 @@ def folder_name(film: Film) -> str:
 def default_report_path(txt_path: str) -> str:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     return f"{os.path.splitext(txt_path)[0]}-report-{stamp}.csv"
+
+
+def not_found_path(report_path: str) -> str:
+    """<name>-report-<stamp>.csv -> <name>-not-found-<stamp>.txt"""
+    folder, name = os.path.split(os.path.splitext(report_path)[0])
+    name = name.replace("-report-", "-not-found-") if "-report-" in name else name + "-not-found"
+    return os.path.join(folder, name + ".txt")
+
+
+def write_not_found(path: str, matches: List[Match]):
+    """Original TXT lines of all entries that were skipped - can be used as input file again."""
+    with open(path, "w", encoding="utf-8") as handle:
+        for match in matches:
+            handle.write(match.entry.raw + "\n")
 
 
 def _short_status(match: Match) -> str:
@@ -86,7 +100,7 @@ def choose_candidate(match: Match, input_fn: Callable[[str], str] = input, out=p
         out(f"  ({number}) {film.label()}")
         out(f"      {film.url}")
     while True:
-        answer = input_fn(f"Which film is meant? 1-{len(match.candidates)} (Enter = abort): ").strip()
+        answer = input_fn(f"Which film is meant? 1-{len(match.candidates)} (Enter = skip): ").strip()
         if not answer:
             return None
         if answer.isdigit() and 1 <= int(answer) <= len(match.candidates):
@@ -148,17 +162,6 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
             out(f"[{number}/{len(entries)}] line {entry.line_no}: {entry.raw} -> {_short_status(match)}")
         report.write()
 
-        problems = [m for m in matches if m.status in (NOT_FOUND, INVALID, ERROR)]
-        if problems:
-            print_overview(matches, targets, out)
-            out("\nABORTED - no download started. These lines could not be identified:")
-            for match in problems:
-                out(f"  line {match.entry.line_no}: \"{match.entry.raw}\" -> {match.status}: {match.reason}")
-                report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH, error=match.reason)
-            report.set_status_where({PENDING}, NOT_STARTED, "aborted: unresolved lines in the TXT file")
-            out("Fix these lines in the TXT file (e.g. add the year or use the IMDb ID) and start again.")
-            return 1
-
         # ---- Phase B: resolve ambiguities, confirm ----
         ambiguous = [m for m in matches if m.status == AMBIGUOUS]
         if ambiguous:
@@ -167,20 +170,28 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
             for match in ambiguous:
                 film = choose_candidate(match, input_fn, out)
                 if film is None:
-                    out("\nABORTED - no download started.")
-                    report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH,
-                                  error="no film chosen")
-                    report.set_status_where({PENDING}, NOT_STARTED, f"aborted at line {match.entry.line_no}")
-                    return 1
+                    match.status, match.reason = SKIPPED, match.reason + " -> no film chosen"
+                    continue
                 match.film, match.status = film, CHOSEN
                 match.reason += " -> chosen by user"
                 report.update_from_match(match)
 
         for match in matches:
-            if match.status == DUPLICATE and match.film is None:
-                first = by_line[match.duplicate_of]
-                match.film, match.status = first.film, UNIQUE
+            if match.status == DUPLICATE and match.film is None and by_line[match.duplicate_of].film:
+                match.film, match.status = by_line[match.duplicate_of].film, UNIQUE
         mark_duplicates(matches)
+
+        unresolved = [m for m in matches if m.status in (NOT_FOUND, INVALID, ERROR, SKIPPED)]
+        unresolved_lines = {m.entry.line_no for m in unresolved}
+        missing_file = not_found_path(report.path)
+        if unresolved:
+            write_not_found(missing_file, unresolved)
+            out(f"\n{len(unresolved)} entries could not be identified and are skipped:")
+            for match in unresolved:
+                out(f"  line {match.entry.line_no}: \"{match.entry.raw}\" -> {match.status}: {match.reason}")
+                report.update_from_match(match)
+                report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH, error=match.reason)
+            out(f"List for a later search: {missing_file}")
 
         downloadable = [m for m in matches if m.status in (UNIQUE, CHOSEN)]
         out(f"\nChecking VOE for {len(downloadable)} films ...")
@@ -201,6 +212,8 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
                 targets[match.entry.line_no] = os.path.join(download_path, name, name + ".mp4")
             out(f"  line {match.entry.line_no}: {match.film.title} -> VOE {match.voe_check}")
         for match in matches:
+            if match.entry.line_no in unresolved_lines:
+                continue
             report.update_from_match(match)
             if match.status == DUPLICATE:
                 report.update(match.entry.line_no, download_status=DL_DUPLICATE, error=match.reason)
@@ -220,8 +233,8 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
             out("Nothing to download.")
             return 1
         parallel = ask_parallel(parallel, max_parallel, input_fn, out)
-        if not ask_yes_no(f"All entries are identified. Download {len(jobs)} films to {download_path}? (y/n): ",
-                          input_fn, out):
+        note = f" ({len(unresolved)} entries skipped, see {os.path.basename(missing_file)})" if unresolved else ""
+        if not ask_yes_no(f"Download {len(jobs)} films to {download_path}?{note} (y/n): ", input_fn, out):
             report.set_status_where({PENDING}, NOT_STARTED, "not confirmed")
             out("Cancelled - nothing downloaded.")
             return 1
@@ -244,9 +257,11 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
                 out(f"  line {row['line']}: {row['title']} -> {row['download_status']} {row['error']}")
             elif row["quality"] != "full_hd":
                 out(f"  line {row['line']}: {row['title']} -> quality {row['quality']} {row['resolution']}")
+        if unresolved:
+            out(f"  {len(unresolved)} entries not identified, listed in: {missing_file}")
         if not completed:
             return 130
-        return 0 if len(ok) == len(jobs) and not skipped else 1
+        return 0 if len(ok) == len(jobs) and not skipped and not unresolved else 1
     except KeyboardInterrupt:
         out("\nInterrupted.")
         report.set_status_where({PENDING}, "cancelled", "interrupted")

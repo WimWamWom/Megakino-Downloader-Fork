@@ -1,0 +1,241 @@
+diff --git a/README.md b/README.md
+index 9b1b73d..dbdc735 100644
+--- a/README.md
++++ b/README.md
+@@ -82,10 +82,11 @@ A bare number is a title (`1917`), never an ID. IDs are never searched as titles
+ 2. **Automatic assignment** only if it is unambiguous: exactly one movie with exactly this title (or original title),
+    with matching year if a year is given, or an IMDb/Megakino ID verified on the film page.
+    Different years = different movies (`Der Grinch (2000)` ≠ `Der Grinch (2018)`). The first hit is never taken blindly.
+-3. **If one line has no result** (or an invalid/unsupported ID), the overview is shown with the line numbers and
+-   the whole run is aborted – nothing is downloaded.
++3. **Lines without a result** (or with an invalid/unsupported ID) are skipped. Their original lines are written to
++   `<name>-not-found-<date>.txt` next to the TXT – the file can be used as input again later (e.g. after adding the
++   IMDb ID). The reason for every line is in the report.
+ 4. **Ambiguous lines** (several movies with this title, only similar titles, year or title next to an ID contradicts the site):
+-   you choose the movie by number. `Enter` aborts the whole run.
++   you choose the movie by number. `Enter` skips the line (it is added to the not-found list).
+ 5. VOE check for every movie, overview of all lines (input, title, original title, year, IMDb ID, internal ID, VOE, status,
+    target folder), number of parallel downloads, final confirmation `y/n`.
+ 6. **Downloads** run in parallel (never more than the chosen number). A failing download does not stop the others.
+@@ -114,10 +115,10 @@ download_status, path, resolution, quality, error`.
+ | `success` | downloaded, file exists |
+ | `failed` | VOE or yt-dlp error (see `error`, e.g. yt-dlp exit code and last error line) |
+ | `no_voe_source` | the film page has no VOE player |
+-| `no_unique_match` | no result, invalid ID or no movie chosen – run aborted |
++| `no_unique_match` | no result, invalid ID or no movie chosen – skipped, listed in `*-not-found-*.txt` |
+ | `already_exists` | file was already there |
+ | `duplicate` | same movie as an earlier line, downloaded only once |
+-| `not_started` / `cancelled` | run aborted / not confirmed / interrupted |
++| `not_started` / `cancelled` | not confirmed / interrupted |
+ 
+ ### Quality check
+ After each download the real file is checked with `ffprobe` (part of ffmpeg, must be installed):
+diff --git a/megakino/src/batch.py b/megakino/src/batch.py
+index 3c64762..f6a85b3 100644
+--- a/megakino/src/batch.py
++++ b/megakino/src/batch.py
+@@ -9,7 +9,7 @@ from typing import Callable, List, Optional
+ from .actions.download import DownloadJob, DownloadResult, download_batch, SUCCESS, ALREADY_EXISTS
+ from .extractors.voe import voe_get_direct_link
+ from .matching import (Match, identify, mark_duplicates, AMBIGUOUS, CHOSEN, DUPLICATE, ERROR, INVALID,
+-                       NOT_FOUND, UNIQUE)
++                       NOT_FOUND, SKIPPED, UNIQUE)
+ from .report import Report, PENDING, NO_UNIQUE_MATCH, NO_VOE_SOURCE, NOT_STARTED
+ from .report import DUPLICATE as DL_DUPLICATE
+ from .site import Film, SiteClient
+@@ -48,6 +48,20 @@ def default_report_path(txt_path: str) -> str:
+     return f"{os.path.splitext(txt_path)[0]}-report-{stamp}.csv"
+ 
+ 
++def not_found_path(report_path: str) -> str:
++    """<name>-report-<stamp>.csv -> <name>-not-found-<stamp>.txt"""
++    folder, name = os.path.split(os.path.splitext(report_path)[0])
++    name = name.replace("-report-", "-not-found-") if "-report-" in name else name + "-not-found"
++    return os.path.join(folder, name + ".txt")
++
++
++def write_not_found(path: str, matches: List[Match]):
++    """Original TXT lines of all entries that were skipped - can be used as input file again."""
++    with open(path, "w", encoding="utf-8") as handle:
++        for match in matches:
++            handle.write(match.entry.raw + "\n")
++
++
+ def _short_status(match: Match) -> str:
+     if match.film:
+         return f"{match.status.upper()}: {match.film.title} ({match.film.year or '?'}) [{match.film.imdb_id or '-'}]"
+@@ -86,7 +100,7 @@ def choose_candidate(match: Match, input_fn: Callable[[str], str] = input, out=p
+         out(f"  ({number}) {film.label()}")
+         out(f"      {film.url}")
+     while True:
+-        answer = input_fn(f"Which film is meant? 1-{len(match.candidates)} (Enter = abort): ").strip()
++        answer = input_fn(f"Which film is meant? 1-{len(match.candidates)} (Enter = skip): ").strip()
+         if not answer:
+             return None
+         if answer.isdigit() and 1 <= int(answer) <= len(match.candidates):
+@@ -148,17 +162,6 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
+             out(f"[{number}/{len(entries)}] line {entry.line_no}: {entry.raw} -> {_short_status(match)}")
+         report.write()
+ 
+-        problems = [m for m in matches if m.status in (NOT_FOUND, INVALID, ERROR)]
+-        if problems:
+-            print_overview(matches, targets, out)
+-            out("\nABORTED - no download started. These lines could not be identified:")
+-            for match in problems:
+-                out(f"  line {match.entry.line_no}: \"{match.entry.raw}\" -> {match.status}: {match.reason}")
+-                report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH, error=match.reason)
+-            report.set_status_where({PENDING}, NOT_STARTED, "aborted: unresolved lines in the TXT file")
+-            out("Fix these lines in the TXT file (e.g. add the year or use the IMDb ID) and start again.")
+-            return 1
+-
+         # ---- Phase B: resolve ambiguities, confirm ----
+         ambiguous = [m for m in matches if m.status == AMBIGUOUS]
+         if ambiguous:
+@@ -167,21 +170,29 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
+             for match in ambiguous:
+                 film = choose_candidate(match, input_fn, out)
+                 if film is None:
+-                    out("\nABORTED - no download started.")
+-                    report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH,
+-                                  error="no film chosen")
+-                    report.set_status_where({PENDING}, NOT_STARTED, f"aborted at line {match.entry.line_no}")
+-                    return 1
++                    match.status, match.reason = SKIPPED, match.reason + " -> no film chosen"
++                    continue
+                 match.film, match.status = film, CHOSEN
+                 match.reason += " -> chosen by user"
+                 report.update_from_match(match)
+ 
+         for match in matches:
+-            if match.status == DUPLICATE and match.film is None:
+-                first = by_line[match.duplicate_of]
+-                match.film, match.status = first.film, UNIQUE
++            if match.status == DUPLICATE and match.film is None and by_line[match.duplicate_of].film:
++                match.film, match.status = by_line[match.duplicate_of].film, UNIQUE
+         mark_duplicates(matches)
+ 
++        unresolved = [m for m in matches if m.status in (NOT_FOUND, INVALID, ERROR, SKIPPED)]
++        unresolved_lines = {m.entry.line_no for m in unresolved}
++        missing_file = not_found_path(report.path)
++        if unresolved:
++            write_not_found(missing_file, unresolved)
++            out(f"\n{len(unresolved)} entries could not be identified and are skipped:")
++            for match in unresolved:
++                out(f"  line {match.entry.line_no}: \"{match.entry.raw}\" -> {match.status}: {match.reason}")
++                report.update_from_match(match)
++                report.update(match.entry.line_no, download_status=NO_UNIQUE_MATCH, error=match.reason)
++            out(f"List for a later search: {missing_file}")
++
+         downloadable = [m for m in matches if m.status in (UNIQUE, CHOSEN)]
+         out(f"\nChecking VOE for {len(downloadable)} films ...")
+         used_names = set()
+@@ -201,6 +212,8 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
+                 targets[match.entry.line_no] = os.path.join(download_path, name, name + ".mp4")
+             out(f"  line {match.entry.line_no}: {match.film.title} -> VOE {match.voe_check}")
+         for match in matches:
++            if match.entry.line_no in unresolved_lines:
++                continue
+             report.update_from_match(match)
+             if match.status == DUPLICATE:
+                 report.update(match.entry.line_no, download_status=DL_DUPLICATE, error=match.reason)
+@@ -220,8 +233,8 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
+             out("Nothing to download.")
+             return 1
+         parallel = ask_parallel(parallel, max_parallel, input_fn, out)
+-        if not ask_yes_no(f"All entries are identified. Download {len(jobs)} films to {download_path}? (y/n): ",
+-                          input_fn, out):
++        note = f" ({len(unresolved)} entries skipped, see {os.path.basename(missing_file)})" if unresolved else ""
++        if not ask_yes_no(f"Download {len(jobs)} films to {download_path}?{note} (y/n): ", input_fn, out):
+             report.set_status_where({PENDING}, NOT_STARTED, "not confirmed")
+             out("Cancelled - nothing downloaded.")
+             return 1
+@@ -244,9 +257,11 @@ def run_batch(txt_path: str, download_path, parallel: int = 2, max_parallel: int
+                 out(f"  line {row['line']}: {row['title']} -> {row['download_status']} {row['error']}")
+             elif row["quality"] != "full_hd":
+                 out(f"  line {row['line']}: {row['title']} -> quality {row['quality']} {row['resolution']}")
++        if unresolved:
++            out(f"  {len(unresolved)} entries not identified, listed in: {missing_file}")
+         if not completed:
+             return 130
+-        return 0 if len(ok) == len(jobs) and not skipped else 1
++        return 0 if len(ok) == len(jobs) and not skipped and not unresolved else 1
+     except KeyboardInterrupt:
+         out("\nInterrupted.")
+         report.set_status_where({PENDING}, "cancelled", "interrupted")
+diff --git a/megakino/src/matching.py b/megakino/src/matching.py
+index 5052910..c386698 100644
+--- a/megakino/src/matching.py
++++ b/megakino/src/matching.py
+@@ -19,6 +19,7 @@ NOT_FOUND = "not_found"
+ INVALID = "invalid"
+ ERROR = "error"
+ DUPLICATE = "duplicate"
++SKIPPED = "skipped"      # ambiguous, no film chosen by the user
+ 
+ 
+ @dataclass
+diff --git a/tests/test_batch.py b/tests/test_batch.py
+index 902bcc1..e4e8316 100644
+--- a/tests/test_batch.py
++++ b/tests/test_batch.py
+@@ -72,28 +72,45 @@ class BatchTest(BatchTestBase):
+         self.assertIn("same film as line 1", rows[4]["error"])
+         self.assertIn("Which film is meant", inputs.prompts[0])          # asked before downloading
+ 
+-    # scenario 6
+-    def test_missing_result_aborts_before_any_download(self):
+-        code = self.run_batch("Der Grinch (2000)\nGibt es nicht\nDer Grinch (2018)\n", Inputs())
+-        self.assertEqual(code, 1)
+-        self.assertEqual(self.calls, [])
+-        self.assertFalse(os.path.exists(self.dl_dir))
++    def not_found_lines(self):
++        with open(batch.not_found_path(self.report), encoding="utf-8") as handle:
++            return handle.read().splitlines()
++
++    # scenario 6 (changed: missing films are skipped and listed, the rest is downloaded)
++    def test_missing_result_is_skipped_and_listed(self):
++        code = self.run_batch("Der Grinch (2000)\nGibt es nicht\tx\nDer Grinch (2018)\n", Inputs("", "y"))
++        self.assertEqual(code, 1)                                   # not everything was downloaded
++        jobs, _ = self.calls[0]
++        self.assertEqual([j.key for j in jobs], [1, 3])
++        self.assertEqual(self.not_found_lines(), ["Gibt es nicht\tx"])   # original line, reusable as input
+         rows = self.rows()
+-        self.assertEqual(rows[2]["download_status"], "no_unique_match")
+-        self.assertEqual(rows[2]["match_status"], "not_found")
+-        self.assertEqual(rows[1]["download_status"], "not_started")
++        self.assertEqual((rows[2]["match_status"], rows[2]["download_status"]), ("not_found", "no_unique_match"))
++        self.assertEqual([rows[1]["download_status"], rows[3]["download_status"]], ["success", "success"])
+         self.assertTrue(any("line 2" in line for line in self.output))
+ 
+     # scenario 7
+-    def test_unsupported_id_aborts(self):
+-        self.assertEqual(self.run_batch("tt0170016\ntmdb:8871\n", Inputs()), 1)
+-        self.assertEqual(self.calls, [])
++    def test_unsupported_id_is_skipped(self):
++        self.assertEqual(self.run_batch("tt0170016\ntmdb:8871\n", Inputs("", "y")), 1)
++        self.assertEqual([j.key for j in self.calls[0][0]], [1])
+         self.assertEqual(self.rows()[2]["match_status"], "invalid")
++        self.assertEqual(self.not_found_lines(), ["tmdb:8871"])
+ 
+-    def test_ambiguity_not_resolved_aborts(self):
+-        self.assertEqual(self.run_batch("Der Grinch (2018)\nDer Grinch\n", Inputs("")), 1)
++    def test_ambiguity_skipped_with_enter(self):
++        self.assertEqual(self.run_batch("Der Grinch (2018)\nDer Grinch\n", Inputs("", "", "y")), 1)
++        self.assertEqual([j.key for j in self.calls[0][0]], [1])
++        self.assertEqual(self.rows()[2]["match_status"], "skipped")
++        self.assertEqual(self.not_found_lines(), ["Der Grinch"])
++
++    def test_nothing_found_downloads_nothing(self):
++        self.assertEqual(self.run_batch("Gibt es nicht\nGibt es nicht\nAuch nicht da\n", Inputs()), 1)
+         self.assertEqual(self.calls, [])
+-        self.assertEqual(self.rows()[2]["download_status"], "no_unique_match")
++        self.assertFalse(os.path.exists(self.dl_dir))
++        self.assertEqual(self.not_found_lines(), ["Gibt es nicht", "Auch nicht da"])   # identical line once
++        self.assertEqual(self.rows()[2]["download_status"], "duplicate")
++
++    def test_not_found_file_name(self):
++        self.assertEqual(batch.not_found_path(os.path.join("x", "filme-report-20261221-140000.csv")),
++                         os.path.join("x", "filme-not-found-20261221-140000.txt"))
+ 
+     def test_not_confirmed(self):
+         self.assertEqual(self.run_batch("Der Grinch (2018)\n", Inputs("", "n")), 1)
