@@ -1,10 +1,6 @@
 import requests
-from bs4 import BeautifulSoup
 import curses
-from urllib.parse import quote_plus
-from .common import BASE_URL
-
-MAX_PAGES = 5
+from .site import SiteClient, MAX_PAGES
 
 
 def _relevance_score(title: str, keyword: str) -> int:
@@ -26,41 +22,12 @@ def search_for_movie():
     print("Welcome to Megakino-Downloader!")
     keyword = input("What movie/series do you want to watch/download today? ")
 
-    session = requests.Session()
     try:
-        session.get(f"{BASE_URL}/index.php?yg=token", timeout=15)
+        hits = SiteClient().search(keyword, MAX_PAGES)
     except requests.RequestException as e:
         print(f"Error: Unable to connect. Details: {e}")
         return []
-
-    titles_links = []
-    seen_urls = set()
-
-    for page in range(MAX_PAGES):
-        result_from = page * 20 + 1
-        url = (
-            f"{BASE_URL}/index.php?do=search&subaction=search"
-            f"&search_start={page * 2}&full_search=0"
-            f"&result_from={result_from}&story={quote_plus(keyword)}"
-        )
-        try:
-            response = session.get(url, timeout=15)
-            response.raise_for_status()
-        except requests.RequestException:
-            break
-
-        soup = BeautifulSoup(response.content, 'html.parser')
-        page_results = []
-        for link in soup.find_all('a', class_='poster'):
-            title = link.find('h3', class_='poster__title')
-            href = BASE_URL + link['href']
-            if title and href not in seen_urls:
-                seen_urls.add(href)
-                page_results.append((title.text.strip(), href))
-
-        if not page_results:
-            break
-        titles_links.extend(page_results)
+    titles_links = [(hit.title, hit.url) for hit in hits]
 
     if not titles_links:
         msg = f"No results found for '{keyword}'."

@@ -41,13 +41,6 @@ def get_html_from_search():
     return soups
 
 
-def get_megakino_episodes(soup):
-    iframe_tag = soup.find('iframe', src=True)
-    if iframe_tag:
-        return [iframe_tag['src']]
-    return None
-
-
 def get_title(soup):
     episodes = {}
     og_title = soup.find('meta', property='og:title')

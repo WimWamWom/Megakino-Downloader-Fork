@@ -15,6 +15,7 @@ dependencies = [
     'requests',
     'bs4',
     'fake_useragent',
+    'npyscreen',
     'windows-curses; platform_system == "Windows"'
 ]
 classifiers = [

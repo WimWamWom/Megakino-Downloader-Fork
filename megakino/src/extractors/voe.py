@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 import requests
 from bs4 import BeautifulSoup
 
-from megakino.src.common import USER_AGENT
+from megakino.src.common import USER_AGENT, REDIRECT_PATTERN
 
 
 def shift_letters(input_str):
@@ -45,21 +45,41 @@ def decode_voe_string(encoded):
 def extract_voe_from_script(html):
     soup = BeautifulSoup(html, "html.parser")
     script = soup.find("script", type="application/json")
-    return decode_voe_string(script.text[2:-2])["source"]
+    if script is None:
+        return None
+    try:
+        return decode_voe_string(script.text[2:-2])["source"]
+    except (ValueError, KeyError, UnicodeDecodeError):
+        return None
+
+
+def _is_blocked(response_text):
+    return "<title>ddos-guard</title>" in response_text.lower()
 
 
 def voe_get_direct_link(link: str) -> str:
-    response = requests.get(
-        link,
-        headers={'User-Agent': USER_AGENT},
-        timeout=30
-    )
+    """Resolve a VOE embed link to a direct stream URL. Raises ValueError on failure."""
+    if not link:
+        raise ValueError("No VOE link.")
+    try:
+        response = requests.get(
+            link,
+            headers={'User-Agent': USER_AGENT},
+            timeout=30
+        )
+    except requests.RequestException as err:
+        raise ValueError(f"VOE request failed: {err}") from err
+    if _is_blocked(response.text):
+        raise ValueError(f"VOE blocked the request (DDoS-Guard, HTTP {response.status_code}).")
 
-    redirect = re.search(r"https?://[^'\"<>]+", response.text)
-    if not redirect:
-        raise ValueError("No redirect found.")
-
-    redirect_url = redirect.group(0)
+    redirect = REDIRECT_PATTERN.search(response.text)
+    if redirect:
+        redirect_url = redirect.group(1)
+    else:
+        redirect = re.search(r"https?://[^'\"<>]+", response.text)
+        if not redirect:
+            raise ValueError("No redirect found.")
+        redirect_url = redirect.group(0)
 
     try:
         with urlopen(
@@ -72,6 +92,8 @@ def voe_get_direct_link(link: str) -> str:
             html = resp.read().decode()
     except (HTTPError, URLError, TimeoutError) as err:
         raise ValueError(f"Redirect failed: {err}") from err
+    if _is_blocked(html):
+        raise ValueError("VOE blocked the request (DDoS-Guard).")
 
     extracted = extract_voe_from_script(html)
     if extracted:
@@ -85,6 +107,8 @@ def voe_get_direct_link(link: str) -> str:
     hls = re.search(r"'hls': '(?P<hls>[^']+)'", html)
     if hls:
         return base64.b64decode(hls.group("hls")).decode()
+
+    raise ValueError("No stream source found on the VOE page.")
 
 
 if __name__ == '__main__':
