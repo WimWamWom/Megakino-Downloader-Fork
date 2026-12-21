@@ -60,6 +60,17 @@ class TxtImportTest(unittest.TestCase):
         short = parse_line(2, "It (2017)")
         self.assertEqual(short.kind, "invalid")
         self.assertIn("IMDb", short.error)
+        for line in ["Mad Max (1979)", "X-Men\t2000", "Dr. No", "The Nun II"]:
+            self.assertEqual(parse_line(3, line).kind, "invalid", line)
+        for line in ["Thor", "Iron Man 3", "Mad Max: Fury Road", "Prey"]:
+            self.assertEqual(parse_line(3, line).kind, "title", line)
+
+    def test_tab_separated_year(self):
+        path = self.write("Thor\t2011\r\nThor: The Dark World\t2013\r\nBlade Runner 2049\r\nX2\t2003\r\n")
+        entries = read_txt(path)
+        self.assertEqual([(e.title, e.year) for e in entries[:3]],
+                         [("Thor", 2011), ("Thor: The Dark World", 2013), ("Blade Runner 2049", None)])
+        self.assertEqual(entries[3].kind, "invalid")      # "X2" is too short for the site search
 
     def test_windows_encoding_fallback(self):
         path = self.write("Die Eiskönigin\n", encoding="cp1252")

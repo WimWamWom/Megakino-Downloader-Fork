@@ -22,7 +22,12 @@ FROZEN_1 = film(1100, "Die Eiskönigin - Völlig unverfroren", 2013, "tt2294629"
 NO_IMDB = film(4242, "Ein Film ohne IMDb", 2021, None)
 NO_VOE = film(4343, "Film ohne VOE", 2020, "tt7654321", voe=False)
 BREAKING_BAD = film(1425, "Breaking Bad - Staffel 1", 2008, "tt0903747", series=True)
-ALL_FILMS = [GRINCH_2000, GRINCH_2018, FROZEN_2, FROZEN_1, NO_IMDB, NO_VOE, BREAKING_BAD]
+BALLERINA_2016 = film(710, "Ballerina", 2016, "tt9000001")
+BALLERINA_JW = film(5001, "From the World of John Wick: Ballerina", 2025, "tt9000002")
+BALLERINA_ASSASSIN = film(5002, "Ballerina Assassin", 2025, "tt9000004")
+PREDATOR = film(4988, "Predator", 1987, "tt9000003")
+ALL_FILMS = [GRINCH_2000, GRINCH_2018, FROZEN_2, FROZEN_1, NO_IMDB, NO_VOE, BREAKING_BAD,
+             BALLERINA_2016, BALLERINA_JW, BALLERINA_ASSASSIN, PREDATOR]
 
 
 class FakeClient:

@@ -7,7 +7,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import List, Optional
 
-# Site search refuses search strings with less than 4 characters.
+# The site search ignores words with less than 4 characters ("Mad Max", "X-Men", "Dr. No" cannot be searched).
 MIN_SEARCH_LENGTH = 4
 
 _MEGAKINO_URL_RE = re.compile(
@@ -19,6 +19,7 @@ _UNSUPPORTED_ID_RE = re.compile(
     r"^(tmdb|themoviedb|tvdb|kp|kinopoisk|imdb|megakino|wikidata|id)\s*[:=]\s*\S+$", re.IGNORECASE)
 _URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 _YEAR_RE = re.compile(r"^(.*?)\s*\(\s*(\d{4})\s*\)\s*$")
+_TAB_YEAR_RE = re.compile(r"^(.*?)\t\s*(\d{4})\s*$")
 _ID_TAG_RE = re.compile(r"\[\s*(?:imdbid|megakino)-[^\]]*\]", re.IGNORECASE)
 
 
@@ -52,12 +53,14 @@ def normalize_title(text: Optional[str]) -> str:
 
 
 def _split_title_year(text: str):
+    match = _TAB_YEAR_RE.match(text.strip(" "))
+    if not match:
+        match = _YEAR_RE.match(" ".join(text.split()))
     text = " ".join(text.split())
-    match = _YEAR_RE.match(text)
-    if match and match.group(1):
+    if match and match.group(1).strip():
         year = int(match.group(2))
         if 1870 <= year <= datetime.date.today().year + 2:
-            return match.group(1).strip(), year
+            return " ".join(match.group(1).split()), year
     return text, None
 
 
@@ -96,10 +99,10 @@ def parse_line(line_no: int, raw: str) -> TxtEntry:
         return TxtEntry(line_no, text, "invalid", error="Unsupported URL. Supported: Megakino or IMDb URLs.")
 
     title, year = _split_title_year(text)
-    if len(title) < MIN_SEARCH_LENGTH:
+    if not any(len(word) >= MIN_SEARCH_LENGTH for word in re.findall(r"[^\W_]+", title)):
         return TxtEntry(line_no, text, "invalid", title=title, year=year,
-                        error=f"Title too short for the site search (min. {MIN_SEARCH_LENGTH} characters). "
-                              "Use the IMDb ID instead.")
+                        error=f"Title not searchable: the site search ignores words with less than "
+                              f"{MIN_SEARCH_LENGTH} characters. Use the IMDb ID instead.")
     return TxtEntry(line_no, text, "title", title=title, year=year)
 
 

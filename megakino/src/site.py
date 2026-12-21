@@ -26,7 +26,8 @@ MAX_PAGES = 5
 _ONCLICK_IMDB_RE = re.compile(r"writeText\(\s*'\s*(tt\d{7,10})\s*'\s*\)", re.IGNORECASE)
 _URL_ID_RE = re.compile(r"/(\d+)-[^/]*\.html")
 _COMPLAINT_ID_RE = re.compile(r"AddComplaint\('(\d+)'")
-_YEAR_END_RE = re.compile(r"((?:18|19|20)\d{2})\s*$")
+_YEAR_END_RE = re.compile(r"((?:18|19|20)\d{2})(?:-\d{2}-\d{2})?\s*$")
+_YEAR_START_RE = re.compile(r"^((?:18|19|20)\d{2})(?:-\d{2}-\d{2})?$")
 
 
 class FilmNotFound(Exception):
@@ -114,8 +115,9 @@ def parse_film_page(soup: BeautifulSoup, url: str) -> Film:
 
     year = None
     year_link = soup.select_one('.pmovie__year a[href*="release_date"]')
-    if year_link and year_link.get_text(strip=True).isdigit():
-        year = int(year_link.get_text(strip=True))
+    year_match = _YEAR_START_RE.match(year_link.get_text(strip=True)) if year_link else None
+    if year_match:  # "2000" or "2009-08-26"
+        year = int(year_match.group(1))
 
     imdb_id = None
     for anchor in soup.find_all('a', onclick=True):

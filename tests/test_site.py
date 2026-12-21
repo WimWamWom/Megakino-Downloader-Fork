@@ -47,6 +47,10 @@ class SiteParsingTest(unittest.TestCase):
         self.assertEqual(film.voe_url, "https://voe.sx/e/lcpxaoyl9c55")
         self.assertFalse(film.is_series)
 
+    def test_year_given_as_full_date(self):
+        html = FILM_HTML.replace("release_date/2000/\">2000<", "release_date/2009-08-26/\">2009-08-26<")
+        self.assertEqual(parse_film_page(BeautifulSoup(html, "html.parser"), "https://megakino.test/x").year, 2009)
+
     def test_film_page_without_imdb_and_voe(self):
         html = FILM_HTML.replace("writeText('tt0170016')", "writeText('')").replace("voe.sx", "other.host")
         film = parse_film_page(BeautifulSoup(html, "html.parser"), "https://megakino.test/films/2099-x.html")

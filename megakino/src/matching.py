@@ -97,37 +97,54 @@ def _identify_title(entry: TxtEntry, client) -> Match:
 
     exact_hits = [h for h in film_hits if normalize_title(h.title) == query]
     basis = "title"
+    details = None
+
+    def similar_films():
+        ranked = sorted(film_hits, key=lambda h: _relevance_score(h.title, entry.title))[:MAX_CANDIDATES]
+        return [f for f in (client.film(h.url) for h in ranked) if not f.is_series]
+
     if exact_hits:
         pool = [f for f in (client.film(h.url) for h in exact_hits[:MAX_CANDIDATES]) if not f.is_series]
     else:
-        ranked = sorted(film_hits, key=lambda h: _relevance_score(h.title, entry.title))[:MAX_CANDIDATES]
-        details = [f for f in (client.film(h.url) for h in ranked) if not f.is_series]
+        details = similar_films()
         pool = [f for f in details if normalize_title(f.original_title) == query]
         basis = "original title"
-        if not pool:
-            related = [f for f in details if _related(query, f)]
-            if not related:
-                return Match(entry, NOT_FOUND, f"{len(hits)} search results, none matches the title.")
-            if entry.year:
-                related.sort(key=lambda f: f.year != entry.year)
-            return Match(entry, AMBIGUOUS, f"No exact title match, {len(related)} similar titles.",
-                         candidates=related)
 
-    if not pool:
+    if pool:
+        if entry.year:
+            same_year = [f for f in pool if f.year == entry.year]
+            if len(same_year) == 1:
+                return Match(entry, UNIQUE, f"exact {basis} + year", film=same_year[0])
+            if same_year:
+                return Match(entry, AMBIGUOUS, f"{len(same_year)} films with same {basis} and year.",
+                             candidates=same_year)
+            # exact title exists, but not from that year: also offer similar titles from that year
+            details = details if details is not None else similar_films()
+            orig_same = [f for f in details if f.year == entry.year and normalize_title(f.original_title) == query]
+            if len(orig_same) == 1 and orig_same[0] not in pool:
+                return Match(entry, UNIQUE, "exact original title + year", film=orig_same[0])
+            other = [f for f in details if f.year == entry.year and f not in pool and _related(query, f)]
+            years = ", ".join(str(f.year or "?") for f in pool)
+            reason = f"Exact {basis} found, but year {entry.year} differs (site: {years})."
+            if other:
+                reason += f" {len(other)} similar titles from {entry.year}."
+            return Match(entry, AMBIGUOUS, reason, candidates=other + pool)
+        if len(pool) == 1:
+            return Match(entry, UNIQUE, f"exact {basis}", film=pool[0])
+        return Match(entry, AMBIGUOUS, f"{len(pool)} films with this {basis}.", candidates=pool)
+
+    if exact_hits:
         return Match(entry, NOT_FOUND, "Exact title only found as a series.")
+    related = [f for f in details if _related(query, f)]
+    if not related:
+        return Match(entry, NOT_FOUND, f"{len(hits)} search results, none matches the title.")
     if entry.year:
-        same_year = [f for f in pool if f.year == entry.year]
-        if len(same_year) == 1:
-            return Match(entry, UNIQUE, f"exact {basis} + year", film=same_year[0])
-        if same_year:
-            return Match(entry, AMBIGUOUS, f"{len(same_year)} films with same {basis} and year.",
-                         candidates=same_year)
-        years = ", ".join(str(f.year or "?") for f in pool)
-        return Match(entry, AMBIGUOUS, f"Exact {basis} found, but year {entry.year} differs (site: {years}).",
-                     candidates=pool)
-    if len(pool) == 1:
-        return Match(entry, UNIQUE, f"exact {basis}", film=pool[0])
-    return Match(entry, AMBIGUOUS, f"{len(pool)} films with this {basis}.", candidates=pool)
+        same_year = [f for f in related if f.year in (entry.year, None)]
+        if not same_year:
+            others = ", ".join(f"{f.title} ({f.year})" for f in related[:3])
+            return Match(entry, NOT_FOUND, f"No film from {entry.year}; only similar titles: {others}.")
+        related = same_year
+    return Match(entry, AMBIGUOUS, f"No exact title match, {len(related)} similar titles.", candidates=related)
 
 
 def identify(entry: TxtEntry, client) -> Match:

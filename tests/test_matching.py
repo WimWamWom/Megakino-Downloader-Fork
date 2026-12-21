@@ -3,7 +3,7 @@ import unittest
 
 from megakino.src.matching import identify, mark_duplicates
 from megakino.src.txt_import import parse_line
-from tests.fakes import FakeClient, GRINCH_2000, GRINCH_2018, NO_IMDB
+from tests.fakes import FakeClient, GRINCH_2000, GRINCH_2018, NO_IMDB, BALLERINA_JW, BALLERINA_ASSASSIN
 
 
 def ident(line):
@@ -26,6 +26,27 @@ class MatchingTest(unittest.TestCase):
         match = ident("Der Grinch (2005)")
         self.assertEqual(match.status, "ambiguous")
         self.assertIn("year 2005 differs", match.reason)
+
+    def test_exact_title_other_year_also_offers_similar_title_of_that_year(self):
+        match = ident("Ballerina\t2025")
+        self.assertEqual(match.status, "ambiguous")                # 2025 film only as similar title
+        self.assertEqual({f.megakino_id for f in match.candidates[:2]},     # same-year candidates first
+                         {BALLERINA_JW.megakino_id, BALLERINA_ASSASSIN.megakino_id})
+
+    def test_exact_original_title_and_year_beat_exact_title_of_other_year(self):
+        client = FakeClient()
+        jw = client.films[5001]
+        client.films[5001] = type(jw)(**{**jw.__dict__, "original_title": "Ballerina"})
+        match = identify(parse_line(1, "Ballerina (2025)"), client)
+        self.assertEqual((match.status, match.film.megakino_id), ("unique", 5001))
+
+    def test_similar_titles_from_other_years_only_is_not_found(self):
+        client = FakeClient()
+        predator_hit = client.search("Predator")
+        client.search = lambda *a, **k: predator_hit          # real site returns "Predator" for "Predator 2"
+        match = identify(parse_line(1, "Predator 2\t1990"), client)
+        self.assertEqual(match.status, "not_found")
+        self.assertIn("Predator (1987)", match.reason)
 
     def test_similar_titles_ask(self):
         match = ident("Die Eiskönigin")

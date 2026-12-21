@@ -67,13 +67,13 @@ Der Grinch (2000) [imdbid-tt0170016]
 | Line | Interpreted as |
 |---|---|
 | `Title` | title search (German title or original title) |
-| `Title (YEAR)` | title search, the year must match. Only a year in brackets counts (`Blade Runner 2049` is a title). |
+| `Title (YEAR)` or `Title<TAB>YEAR` | title search, the year must match. Only a year in brackets or after a tab counts (`Blade Runner 2049` is a title). |
 | `tt1234567` (7–10 digits), IMDb URL | IMDb ID. Searched on the site and **verified on the film page** (the site search is a substring search). |
 | Megakino URL, `megakino:<ID>` | internal movie ID of the site (the number in `/films/<ID>-name.html`) |
 | ID + title/year in one line | the ID identifies the movie, title/year are checked against it |
 
 Not supported (the line is reported as an error): TMDb/TVDB/Kinopoisk IDs (`tmdb:…`), other URLs, malformed IMDb IDs, several IDs in one line,
-titles shorter than 4 characters (the site search refuses them – use the IMDb ID, e.g. for "It" or "Up"), series.
+titles without any word of 4+ characters (the site search ignores shorter words – use the IMDb ID, e.g. for "It", "X-Men", "Mad Max", "Dr. No"), series.
 A bare number is a title (`1917`), never an ID. IDs are never searched as titles.
 
 ### Flow
