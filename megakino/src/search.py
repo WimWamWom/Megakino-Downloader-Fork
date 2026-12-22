@@ -27,13 +27,13 @@ def search_for_movie():
     except requests.RequestException as e:
         print(f"Error: Unable to connect. Details: {e}")
         return []
-    titles_links = [(hit.title, hit.url) for hit in hits]
+    hits.sort(key=lambda hit: _relevance_score(hit.title, keyword))
+    # show the year, so films with the same title can be told apart
+    titles_links = [(f"{hit.title} ({hit.year})" if hit.year else hit.title, hit.url) for hit in hits]
 
     if not titles_links:
         msg = f"No results found for '{keyword}'."
         raise ValueError(msg)
-
-    titles_links.sort(key=lambda x: _relevance_score(x[0], keyword))
 
     def curses_menu(stdscr, titles_links):
         curses.curs_set(0)
