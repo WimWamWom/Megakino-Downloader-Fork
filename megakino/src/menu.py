@@ -88,7 +88,6 @@ def main():
                 except Exception as e:
                     print(f"VOE error for '{name}': {e} - skipped.")
             chosen_episodes = resolved_episodes
-            print(direct_links)
             if selected_action == "Watch":
                 watch(direct_links, chosen_episodes)
             elif selected_action == "Download":

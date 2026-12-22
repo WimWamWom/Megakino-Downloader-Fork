@@ -48,12 +48,15 @@ def get_title(soup):
     try:
         episode_options = soup.select('.pmovie__series-select select')[0].find_all('option')
     except IndexError:
+        from .batch import folder_name
+        from .site import parse_film_page
+        movie = folder_name(parse_film_page(soup, ""))  # "Title (Year) [imdbid-tt...]", same as batch mode
         for iframe in soup.find_all('iframe', attrs={'data-src': True}):
             data_src = iframe['data-src']
             if "voe.sx" in data_src:
-                episodes[og_title['content']] = data_src
+                episodes[movie] = data_src
                 return episodes
-        episodes[og_title['content']] = ""
+        episodes[movie] = ""
         return episodes
 
 

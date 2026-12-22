@@ -3,6 +3,7 @@ import unittest
 
 from bs4 import BeautifulSoup
 
+from megakino.src.common import get_title
 from megakino.src.site import parse_film_page, parse_search_hits
 
 SEARCH_HTML = """
@@ -50,6 +51,14 @@ class SiteParsingTest(unittest.TestCase):
     def test_year_given_as_full_date(self):
         html = FILM_HTML.replace("release_date/2000/\">2000<", "release_date/2009-08-26/\">2009-08-26<")
         self.assertEqual(parse_film_page(BeautifulSoup(html, "html.parser"), "https://megakino.test/x").year, 2009)
+
+    def test_interactive_movie_name_is_jellyfin_folder_name(self):
+        grinch_2000 = get_title(BeautifulSoup(FILM_HTML, "html.parser"))
+        self.assertEqual(grinch_2000, {"Der Grinch (2000) [imdbid-tt0170016]": "https://voe.sx/e/lcpxaoyl9c55"})
+        html_2018 = (FILM_HTML.replace("2000", "2018").replace("tt0170016", "tt2709692")
+                     .replace("Der Grinch</h1>", "Der Grinch: Neu</h1>"))
+        self.assertEqual(list(get_title(BeautifulSoup(html_2018, "html.parser"))),
+                         ["Der Grinch - Neu (2018) [imdbid-tt2709692]"])       # no ":" in Windows folder names
 
     def test_film_page_without_imdb_and_voe(self):
         html = FILM_HTML.replace("writeText('tt0170016')", "writeText('')").replace("voe.sx", "other.host")
