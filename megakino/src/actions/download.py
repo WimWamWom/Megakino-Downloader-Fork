@@ -30,6 +30,13 @@ def _yt_dlp_output(path):
     return path.replace("%", "%%")
 
 
+def _progress_line(text):
+    # one line, cut to the window width - a wrapped line cannot be overwritten with \r
+    width = shutil.get_terminal_size((100, 20)).columns - 1
+    sys.stdout.write("\r" + text[:width].ljust(width))
+    sys.stdout.flush()
+
+
 def download(direct_links, titles, path=None):
     download_path = path if path is not None else args.path
     total = len(direct_links)
@@ -37,33 +44,16 @@ def download(direct_links, titles, path=None):
     for counter, (link, title) in enumerate(zip(direct_links, titles), start=1):
         print(f"\nDownloading {title} ({counter}/{total})")
         output_file = os.path.join(download_path, title, f"{title}.mp4")
-        progress_template = (
-            f"[download] {title} ({counter}/{total})"
-            " %(progress._percent_str)s of %(progress._total_bytes_estimate_str)s"
-            " at %(progress._speed_str)s ETA %(progress._eta_str)s"
-            " (frag %(progress.fragment_index)s/%(progress.fragment_count)s)"
-        )
-        command = [
-            "yt-dlp",
-            "--fragment-retries", "infinite",
-            "--concurrent-fragments", "4",
-            "--user-agent", USER_AGENT,
-            "-o", _yt_dlp_output(output_file),
-            "--quiet",
-            "--no-warnings",
-            "--progress",
-            "--progress-template", progress_template,
-            link,
-        ]
         try:
-            returncode = subprocess.run(command).returncode
+            returncode, last_lines = run_yt_dlp(
+                link, output_file, on_progress=lambda text: _progress_line(f"[download] ({counter}/{total}) {text}"))
+            err_text = f"yt-dlp exit code {returncode}" + (f": {last_lines[-1]}" if last_lines else "")
         except OSError as err:
             returncode, err_text = None, str(err)
-        else:
-            err_text = f"yt-dlp exit code {returncode}"
+        print()
         if returncode != 0 or not os.path.isfile(output_file):
             failed.append(title)
-            print(f"\nFailed: {title} ({err_text})")
+            print(f"Failed: {title} ({err_text})")
     if failed:
         print(f"\n{len(failed)} of {total} downloads failed: {', '.join(failed)}")
 

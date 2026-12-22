@@ -147,3 +147,28 @@ class DownloadTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_FFMPEG, "ffmpeg/ffprobe not installed")
+class InteractiveDownloadTest(unittest.TestCase):
+    def test_progress_line_fits_narrow_window(self):
+        import contextlib
+        import io
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        sample = os.path.join(out, "s.mp4")
+        make_video(sample, "320x240")
+        fake = types.SimpleNamespace(Popen=FakePopen, PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT)
+        title = "Drachenzähmen leicht gemacht (2010) [imdbid-tt0892769]"
+        buffer = io.StringIO()
+        with mock.patch.object(dl, "subprocess", fake), \
+                mock.patch.object(dl.shutil, "get_terminal_size", return_value=os.terminal_size((40, 20))), \
+                contextlib.redirect_stdout(buffer):
+            dl.download([f"ok:{sample}", "fail"], [title, "Kaputt"], out)
+        text = buffer.getvalue()
+        progress = [part for line in text.split("\n") for part in line.split("\r") if part.startswith("[download]")]
+        self.assertTrue(progress)
+        self.assertTrue(all(len(part) <= 39 for part in progress))      # never wider than the window
+        self.assertTrue(os.path.isfile(os.path.join(out, title, title + ".mp4")))
+        self.assertIn("Failed: Kaputt (yt-dlp exit code 1: ERROR:", text)
+        self.assertIn("1 of 2 downloads failed", text)

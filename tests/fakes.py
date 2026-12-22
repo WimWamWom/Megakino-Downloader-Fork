@@ -102,6 +102,7 @@ class FakePopen:
     def _lines(self):
         # generator: the work happens while run_yt_dlp reads stdout (after on_start)
         kind, _, sample = self.link.partition(":")
+        os.makedirs(os.path.dirname(self.output), exist_ok=True)     # yt-dlp creates the folder itself
         if kind == "slow":
             end = time.time() + 1.5
             while time.time() < end and not self.terminated:
