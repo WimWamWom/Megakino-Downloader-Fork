@@ -82,10 +82,11 @@ A bare number is a title (`1917`), never an ID. IDs are never searched as titles
 2. **Automatic assignment** only if it is unambiguous: exactly one movie with exactly this title (or original title),
    with matching year if a year is given, or an IMDb/Megakino ID verified on the film page.
    Different years = different movies (`Der Grinch (2000)` ≠ `Der Grinch (2018)`). The first hit is never taken blindly.
-3. **If one line has no result** (or an invalid/unsupported ID), the overview is shown with the line numbers and
-   the whole run is aborted – nothing is downloaded.
+3. **Lines without a result** (or with an invalid/unsupported ID) are skipped. Their original lines are written to
+   `<name>-not-found-<date>.txt` next to the TXT – the file can be used as input again later (e.g. after adding the
+   IMDb ID). The reason for every line is in the report.
 4. **Ambiguous lines** (several movies with this title, only similar titles, year or title next to an ID contradicts the site):
-   you choose the movie by number. `Enter` aborts the whole run.
+   you choose the movie by number. `Enter` skips the line (it is added to the not-found list).
 5. VOE check for every movie, overview of all lines (input, title, original title, year, IMDb ID, internal ID, VOE, status,
    target folder), number of parallel downloads, final confirmation `y/n`.
 6. **Downloads** run in parallel (never more than the chosen number). A failing download does not stop the others.
@@ -114,10 +115,10 @@ download_status, path, resolution, quality, error`.
 | `success` | downloaded, file exists |
 | `failed` | VOE or yt-dlp error (see `error`, e.g. yt-dlp exit code and last error line) |
 | `no_voe_source` | the film page has no VOE player |
-| `no_unique_match` | no result, invalid ID or no movie chosen – run aborted |
+| `no_unique_match` | no result, invalid ID or no movie chosen – skipped, listed in `*-not-found-*.txt` |
 | `already_exists` | file was already there |
 | `duplicate` | same movie as an earlier line, downloaded only once |
-| `not_started` / `cancelled` | run aborted / not confirmed / interrupted |
+| `not_started` / `cancelled` | not confirmed / interrupted |
 
 ### Quality check
 After each download the real file is checked with `ffprobe` (part of ffmpeg, must be installed):
