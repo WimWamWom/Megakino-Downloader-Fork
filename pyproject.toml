@@ -16,6 +16,7 @@ dependencies = [
     'bs4',
     'fake_useragent',
     'npyscreen',
+    'openpyxl',
     'windows-curses; platform_system == "Windows"'
 ]
 classifiers = [
@@ -28,4 +29,4 @@ classifiers = [
 Homepage = "https://github.com/Tmaster055/Megakino-Downloader"
 Issues = "https://github.com/Tmaster055/Megakino-Downloader/issues"
 [project.scripts]
-megakino = "megakino.src.menu:main"
+megakino = "megakino.src.menu:main"

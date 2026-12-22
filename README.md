@@ -50,7 +50,7 @@ megakino --txt "E:\Lists\movies.txt" --path "E:\Movies" --parallel 3
 | `--path DIR` | Download folder | `~/Downloads` |
 | `--parallel N` | Suggested number of parallel downloads (can be changed before the start) | 2 |
 | `--max-parallel N` | Upper limit for parallel downloads | 5 |
-| `--report FILE` | CSV report | next to the TXT: `<name>-report-<date>.csv` |
+| `--report FILE` | Excel report (.xlsx) | next to the TXT: `<name>-report-<date>.xlsx` |
 
 ### TXT format
 One movie per line, empty lines are ignored, the order of the file is kept (the report uses the TXT line numbers).
@@ -104,13 +104,14 @@ E:\Movies\Der Grinch (2018) [imdbid-tt2709692]\Der Grinch (2018) [imdbid-tt27096
 - An existing complete file is never overwritten (status `already_exists`, its resolution is still checked).
   Partial downloads (`.part`) are kept and continued at the next run.
 
-### Report (CSV)
-Written after the search, after every finished download and also when the run is aborted (Ctrl+C).
-Separator `;`, UTF-8 with BOM (opens directly in Excel).
-Columns: `line, input, input_type, match_status, match_reason, title, original_title, year, imdb_id, megakino_id, url, voe,
-download_status, path, resolution, quality, error`.
+### Report (Excel)
+`<name>-report-<date>.xlsx` next to the TXT. Written after the search, after every finished download and also when the
+run is aborted (Ctrl+C). Header row frozen, filter on all columns, status and quality coloured
+(green = OK, red = failed, orange = not found / no VOE / below 1080p), URLs clickable.
+Columns: `Line, Input, Status, Title, Year, IMDb, Quality, Resolution, Error, Original title, Megakino ID, VOE, Path,
+URL, Match, Match reason, Input type`.
 
-| `download_status` | Meaning |
+| `Status` | Meaning |
 |---|---|
 | `success` | downloaded, file exists |
 | `failed` | VOE or yt-dlp error (see `error`, e.g. yt-dlp exit code and last error line) |
@@ -142,6 +143,7 @@ No network access and no real downloads (website, VOE and yt-dlp are replaced by
 8. **[syncplay](https://github.com/Syncplay/syncplay.git)** for syncing videos for friends (Needs to be installed)
 9. **[npyscreen](https://pypi.org/project/npyscreen/)** for the selection menu
 10. **[ffmpeg/ffprobe](https://ffmpeg.org/)** for the quality check in batch mode (Needs to be installed)
+11. **[openpyxl](https://pypi.org/project/openpyxl/)** for the Excel report in batch mode
 
 ## ⚠️ Disclaimer
 I provide this tool for educational and informational purposes only.
@@ -150,4 +152,4 @@ Any actions taken using this tool are entirely your own responsibility.
 I do not condone or support illegal use.
 
 ## Support 
-If you need any help you can open an issue or contact me via discord ``Tmaster055``!
+If you need any help you can open an issue or contact me via discord ``Tmaster055``!

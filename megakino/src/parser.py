@@ -39,7 +39,7 @@ parser.add_argument(
     "--report",
     type=str,
     default=None,
-    help="Batch mode: path of the CSV report (default: next to the TXT file)"
+    help="Batch mode: path of the Excel report (.xlsx, default: next to the TXT file)"
 )
 
 args = parser.parse_args()

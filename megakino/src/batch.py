@@ -45,11 +45,11 @@ def folder_name(film: Film) -> str:
 
 def default_report_path(txt_path: str) -> str:
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    return f"{os.path.splitext(txt_path)[0]}-report-{stamp}.csv"
+    return f"{os.path.splitext(txt_path)[0]}-report-{stamp}.xlsx"
 
 
 def not_found_path(report_path: str) -> str:
-    """<name>-report-<stamp>.csv -> <name>-not-found-<stamp>.txt"""
+    """<name>-report-<stamp>.xlsx -> <name>-not-found-<stamp>.txt"""
     folder, name = os.path.split(os.path.splitext(report_path)[0])
     name = name.replace("-report-", "-not-found-") if "-report-" in name else name + "-not-found"
     return os.path.join(folder, name + ".txt")

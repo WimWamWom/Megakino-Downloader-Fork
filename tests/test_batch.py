@@ -1,5 +1,4 @@
 from tests import bootstrap  # noqa: F401
-import csv
 import os
 import shutil
 import subprocess
@@ -8,7 +7,10 @@ import types
 import unittest
 from unittest import mock
 
+from openpyxl import load_workbook
+
 from megakino.src import batch
+from megakino.src.report import LAYOUT
 from megakino.src.actions import download as dl
 from megakino.src.actions.download import DownloadResult
 from megakino.src.site import Film
@@ -20,7 +22,7 @@ class BatchTestBase(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
         self.dl_dir = os.path.join(self.dir, "Filme")
-        self.report = os.path.join(self.dir, "report.csv")
+        self.report = os.path.join(self.dir, "report.xlsx")
         self.calls = []
         self.output = []
 
@@ -46,8 +48,16 @@ class BatchTestBase(unittest.TestCase):
                                out=self.output.append)
 
     def rows(self):
-        with open(self.report, encoding="utf-8-sig", newline="") as handle:
-            return {int(r["line"]): r for r in csv.DictReader(handle, delimiter=";")}
+        sheet = load_workbook(self.report).active
+        header = [cell.value for cell in sheet[1]]
+        self.assertEqual(header, [h for _, h in LAYOUT])
+        self.assertEqual(sheet.freeze_panes, "A2")
+        key_of = {h: k for k, h in LAYOUT}
+        rows = {}
+        for values in sheet.iter_rows(min_row=2, values_only=True):
+            row = {key_of[h]: ("" if v is None else str(v)) for h, v in zip(header, values)}
+            rows[int(row["line"])] = row
+        return rows
 
 
 class BatchTest(BatchTestBase):
@@ -109,7 +119,7 @@ class BatchTest(BatchTestBase):
         self.assertEqual(self.rows()[2]["download_status"], "duplicate")
 
     def test_not_found_file_name(self):
-        self.assertEqual(batch.not_found_path(os.path.join("x", "filme-report-20261221-140000.csv")),
+        self.assertEqual(batch.not_found_path(os.path.join("x", "filme-report-20261221-140000.xlsx")),
                          os.path.join("x", "filme-not-found-20261221-140000.txt"))
 
     def test_not_confirmed(self):
@@ -204,3 +214,29 @@ class BatchWithDownloadEngineTest(BatchTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportFileTest(unittest.TestCase):
+    def test_xlsx_formatting_and_safety(self):
+        from megakino.src.report import Report
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        report = Report(os.path.join(folder, "r.csv"))                 # wrong extension is corrected
+        self.assertTrue(report.path.endswith("r.xlsx"))
+        report.update(2, input="=HYPERLINK(\"x\")", download_status="failed", error="bad\x07char", year="2000",
+                      url="https://megakino.test/films/1-a.html", quality="below_1080p")
+        report.update(1, input="Thor\t2011", download_status="success", year=2011)
+        self.assertTrue(report.write())
+        sheet = load_workbook(report.path).active
+        header = [c.value for c in sheet[1]]
+        line1, line2 = list(sheet.iter_rows(min_row=2))
+        col = {h: i for i, h in enumerate(header)}
+        self.assertEqual(line1[col["Line"]].value, 1)                   # sorted by TXT line
+        self.assertEqual(line2[col["Input"]].data_type, "s")             # no formula injection
+        self.assertEqual(line2[col["Error"]].value, "badchar")
+        self.assertEqual(line2[col["Year"]].value, 2000)
+        self.assertEqual(line2[col["URL"]].hyperlink.target, "https://megakino.test/films/1-a.html")
+        self.assertEqual(line2[col["Status"]].fill.fgColor.rgb[-6:], "FFC7CE")
+        self.assertEqual(line1[col["Status"]].fill.fgColor.rgb[-6:], "C6EFCE")
+        self.assertEqual(sheet.auto_filter.ref, "A1:Q3")
+        self.assertFalse(os.path.exists(os.path.join(folder, "r-tmp.xlsx")))
